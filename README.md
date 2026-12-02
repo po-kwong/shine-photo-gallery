@@ -12,6 +12,8 @@
 
 2026-09-26 已統一網店的奶白、紫黃配色及導覽風格，並將原公開 repo 轉入 `po-kwong`，保留 Git 歷史。舊個人 Pages 為轉址入口，保留相簿／分類書籤。相片及相簿仍讀取原有 Google 資料，不需搬移相片或重新部署 Apps Script。詳見 [遷移記錄](docs/company-migration-2026-09-26.md)。
 
+2026-12-02：前台改為網尚店剪紙風；相簿資料先經 Cloudflare 暫存（`config.js` 的 `cacheApiBaseUrl`），讀唔到會自動改讀原 Apps Script。日常仍只在 Google Sheet `Albums` 及 Drive 更新，改動約 1 分鐘反映。
+
 ## 目前架構
 
 ```text

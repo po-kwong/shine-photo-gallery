@@ -1,5 +1,12 @@
 # AGENTS.md
 
+## 2026-12-02 剪紙風版面及 Cloudflare 相簿暫存
+
+- 前台改為網尚店「全站剪紙風」：深藍置頂＋純 CSS 剪紙拼貼（相機、即影即有相）、紙牌分類、膠紙貼紙卡片、即影即有相片牆、深色頁尾。只改 `index.html`、`assets/styles.css`，新增 `assets/shop-logo-transparent.png`。舊「奶白／紫黃圓角」描述以此為準。
+- 相簿資料先讀 Cloudflare 暫存 `config.js` → `cacheApiBaseUrl`（`https://shine-online-shop.pages.dev/api/albums`，程式在網店 repo `cloudflare/lib/gallery-store.js`）；逾時 6 秒、錯誤或 `ok:false` 時 `assets/app.js` 自動改讀原 Apps Script `apiBaseUrl`。
+- Sheet `Albums`、Drive 相片、Apps Script 及網址參數（`category`／`album`／`from`）不變。改 Sheet 後約 1 分鐘反映。
+- 停用暫存：`cacheApiBaseUrl` 改為 `""`。
+
 ## 2026-09-26 公司託管與網店風格
 
 - 正式原始碼：[po-kwong/shine-photo-gallery](https://github.com/po-kwong/shine-photo-gallery)，保持 public 並保留原 Git 歷史。
