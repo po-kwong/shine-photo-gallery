@@ -23,6 +23,7 @@
 
   const API_TIMEOUT_MS = 20000;
   const CACHE_HEDGE_MS = 2500;
+  const ALBUM_STORE_KEY = "shine-gallery:albums";
 
   // 相片縮圖：Google 圖片伺服器按闊度即時縮圖（-rw＝WebP）。
   // widths＝提供給瀏覽器揀的闊度；sizes＝圖片在版面上實際顯示的闊度。
@@ -206,6 +207,7 @@
         ? data.albums.map(normalizeAlbum).filter(isPublished)
         : [];
 
+      rememberAlbums(state.albums);
       renderAlbums();
     } catch (error) {
       showHomeError(error.message);
@@ -218,17 +220,29 @@
     showAlbumView();
     setLoadingStatus(els.photoStatus, "相片載入中", "正在整理相片牆，請稍候...");
 
+    // 由相簿列表入嚟：列表頁已經有呢本相簿嘅名稱、簡介同封面，唔使等 API 就即時顯示頁首。
+    // 直接開連結入嚟就冇呢份資料，畫面先顯示 index.html 內預留位置嘅頁首骨架。
+    const known = recallAlbum(albumId);
+    if (known) {
+      state.currentAlbum = normalizeAlbum(known);
+      renderAlbumMasthead(state.currentAlbum);
+    }
+
     try {
       const data = await getJson("photos", { albumId: albumId });
       if (!data || !data.ok) {
         throw new Error((data && data.error) || "Apps Script API 回傳錯誤");
       }
 
-      state.currentAlbum = normalizeAlbum(data.album || { id: albumId, title: "活動相簿" });
+      const fresh = normalizeAlbum(data.album || { id: albumId, title: "活動相簿" });
+      // 資料同已顯示嘅一樣就唔重畫頁首，避免封面閃一閃。
+      const mastheadChanged = !state.currentAlbum || mastheadSignature(state.currentAlbum) !== mastheadSignature(fresh);
+
+      state.currentAlbum = fresh;
       state.returnCategory = state.currentAlbum.category || state.returnCategory || FOCUS_CATEGORY;
       state.photos = Array.isArray(data.photos) ? data.photos : [];
 
-      renderAlbumMasthead(state.currentAlbum);
+      if (mastheadChanged) renderAlbumMasthead(state.currentAlbum);
       renderPhotos();
       updateMetaLine([state.currentAlbum], state.photos.length);
     } catch (error) {
@@ -237,13 +251,41 @@
     }
   }
 
+  // 相簿列表資料只存放在這個分頁的 sessionStorage（全部都是網站本身已公開顯示的內容）。
+  function rememberAlbums(albums) {
+    try {
+      window.sessionStorage.setItem(ALBUM_STORE_KEY, JSON.stringify(albums));
+    } catch (error) {
+      // 私隱模式或儲存空間已滿：略過，相簿頁會照常等 API。
+    }
+  }
+
+  function recallAlbum(albumId) {
+    try {
+      const list = JSON.parse(window.sessionStorage.getItem(ALBUM_STORE_KEY) || "[]");
+      if (!Array.isArray(list)) return null;
+      return list.find(function (album) {
+        return album && (album.id === albumId || album.albumId === albumId);
+      }) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function mastheadSignature(album) {
+    return [album.title, album.category, album.dateText, album.description, album.coverUrl, Number(album.photoCount || 0)].join("\u0001");
+  }
+
+  // data-view 由 index.html <head> 內的小段程式在畫面出現前設定（?album= 頁先收起首頁部分），這裡保持同步。
   function showHomeView() {
+    document.documentElement.removeAttribute("data-view");
     if (els.homeHero) els.homeHero.hidden = false;
     if (els.homeView) els.homeView.hidden = false;
     if (els.albumView) els.albumView.hidden = true;
   }
 
   function showAlbumView() {
+    document.documentElement.setAttribute("data-view", "album");
     if (els.homeHero) els.homeHero.hidden = true;
     if (els.galleryControls) els.galleryControls.hidden = true;
     if (els.homeView) els.homeView.hidden = true;

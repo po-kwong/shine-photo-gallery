@@ -21,7 +21,13 @@
   --display: "Arial Black", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 105px; }
+/* scrollbar-gutter：捲軸出現或消失時版面闊度不變 */
+html { scroll-behavior: smooth; scroll-padding-top: 105px; scrollbar-gutter: stable; }
+/* ?album= 頁：JS 未執行前已收起首頁部分（data-view 由 index.html <head> 設定） */
+html[data-view="album"] #homeHero, html[data-view="album"] #homeView { display: none !important; }
+html[data-view="album"] #albumView { display: block !important; }
+/* 內容未載入時頁尾留在畫面以下，內容出現時不會把頁尾推走（減少版面跳動） */
+main { min-height: 100vh; }
 body { margin: 0; color: var(--ink); background: var(--paper); font: 1rem/1.75 var(--font); text-rendering: optimizeLegibility; overflow-x: clip; }
 [hidden] { display: none !important; }
 search { display: block; }
@@ -188,6 +194,12 @@ p { overflow-wrap: anywhere; }
 .featured-card .card-link:focus-visible::before { outline-color: var(--yellow); outline-offset: -7px; }
 .album-label { position: absolute; left: 12px; bottom: 12px; padding: 4px 12px; border-radius: 3px; background: var(--paper); font-size: .6875rem; font-weight: 800; box-shadow: var(--shadow-sm); transform: rotate(-3deg); }
 .cover-art { position: absolute; inset: 0; display: grid; place-items: center; background: inherit; }
+.cover-art.is-loading::after { content: none; }
+.skeleton-line { height: 1rem; margin-top: 16px; border-radius: 3px; background: rgba(255, 253, 247, .16); }
+.skeleton-line--title { width: 62%; height: clamp(2.4rem, 4.4vw, 4rem); margin-top: 18px; }
+.skeleton-line--short { width: 42%; }
+/* 焦點活動載入中：預留同主打卡片相若的高度 */
+.featured-area > .loading-state { display: grid; place-content: center; min-height: clamp(420px, 42vw, 540px); }
 .cover-art::after { content: "相片整理中"; font-size: .9375rem; font-weight: 800; letter-spacing: .12em; color: var(--navy); }
 
 /* ===== 活動回顧：搜尋紙卡 ===== */
@@ -267,6 +279,7 @@ p { overflow-wrap: anywhere; }
   .shop-return { font-size: .75rem; padding: 9px 15px; gap: 8px; min-height: 44px; }
   .shine-hero-inner { grid-template-columns: 1fr 1fr; gap: 20px; padding-block: 40px 66px; }
   .featured-card { grid-template-columns: 1fr; }
+  .featured-area > .loading-state { min-height: 560px; }
   .featured-media { order: -1; max-width: 560px; width: 100%; margin: 6px auto 0; }
   .focus-grid, .album-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .controls-inner { grid-template-columns: 1fr; }
