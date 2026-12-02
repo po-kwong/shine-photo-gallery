@@ -21,6 +21,19 @@
     returnCategory: FOCUS_CATEGORY
   };
 
+  const API_TIMEOUT_MS = 20000;
+  const CACHE_HEDGE_MS = 2500;
+
+  // 相片縮圖：Google 圖片伺服器按闊度即時縮圖（-rw＝WebP）。
+  // widths＝提供給瀏覽器揀的闊度；sizes＝圖片在版面上實際顯示的闊度。
+  const IMAGE_HOST = "https://lh3.googleusercontent.com/d/";
+  const IMAGE_SETS = {
+    feature: { widths: [480, 800, 1200], sizes: "(max-width: 900px) calc(100vw - 96px), 640px" },
+    masthead: { widths: [480, 800, 1200], sizes: "(max-width: 900px) calc(100vw - 72px), 580px" },
+    card: { widths: [320, 480, 640, 960], sizes: "(max-width: 600px) calc(100vw - 60px), (max-width: 900px) calc(50vw - 60px), 390px" },
+    tile: { widths: [320, 480, 640, 960], sizes: "(max-width: 600px) calc(50vw - 36px), (max-width: 900px) calc(50vw - 53px), 390px" }
+  };
+
   let els = {};
 
   function init() {
@@ -97,7 +110,8 @@
     if (!els.brandMark) return;
 
     if (CONFIG.logoUrl) {
-      els.brandMark.innerHTML = `<img src="${escapeAttr(CONFIG.logoUrl)}" alt="${escapeAttr(CONFIG.schoolNameZh || "學校標誌")}" />`;
+      // 校徽旁邊已有校名文字，圖片屬裝飾（alt 留空）；width／height 讓瀏覽器預留位置。
+      els.brandMark.innerHTML = `<img src="${escapeAttr(CONFIG.logoUrl)}" alt="" width="50" height="48" decoding="async" />`;
       return;
     }
 
@@ -153,6 +167,9 @@
         }
       });
     }
+
+    // error 事件不會向上冒泡，所以用 capture 一次過監聽所有相片。
+    document.addEventListener("error", handleImageError, true);
   }
 
   function syncNav() {
@@ -276,33 +293,100 @@
     return baseUrl + (baseUrl.includes("?") ? "&" : "?") + params.toString();
   }
 
-  // 2026-12：先讀 Cloudflare 暫存（cacheApiBaseUrl），快好多；
-  // 讀唔到（逾時、錯誤、回傳 ok:false）就自動退返直接讀原 Apps Script（apiBaseUrl）。
-  function getJson(action, extra) {
-    const mode = CONFIG.apiMode || "jsonp";
-    const cacheBase = String(CONFIG.cacheApiBaseUrl || "").trim();
+  // 用 fetch 讀 JSON。不帶 cookie（credentials: "omit"）：
+  // 瀏覽器同時登入幾個 Google 帳戶時，帶 cookie 的請求會被 Apps Script 轉去 /u/N/ 而失敗。
+  function fetchJson(url, timeoutMs) {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller
+      ? window.setTimeout(function () { controller.abort(); }, timeoutMs || API_TIMEOUT_MS)
+      : 0;
 
-    if (mode === "jsonp" && cacheBase) {
-      const cacheTimeout = Number(CONFIG.cacheTimeoutMs) || 6000;
-      return jsonp(buildApiUrl(action, extra, cacheBase), cacheTimeout)
-        .then(function (data) {
-          if (data && data.ok) return data;
-          throw new Error("cache returned no data");
-        })
-        .catch(function () {
-          return jsonp(buildApiUrl(action, extra));
-        });
-    }
-
-    const url = buildApiUrl(action, extra);
-    if (mode === "jsonp") return jsonp(url);
-
-    return fetch(url).then(function (response) {
+    return fetch(url, {
+      credentials: "omit",
+      redirect: "follow",
+      referrerPolicy: "no-referrer",
+      signal: controller ? controller.signal : undefined
+    }).then(function (response) {
       if (!response.ok) throw new Error("API request failed: " + response.status);
       return response.json();
+    }).finally(function () {
+      window.clearTimeout(timer);
     });
   }
 
+  // 直接讀原 Apps Script：先 fetch；fetch 失敗而 apiMode 是 "jsonp" 才用舊 JSONP 方式再試。
+  function getDirectJson(action, extra) {
+    const url = buildApiUrl(action, extra);
+
+    return fetchJson(url).catch(function (error) {
+      // 逾時（Apps Script 太慢）就不用再試 JSONP：同一個後台，只會再等多一次。
+      const timedOut = error && error.name === "AbortError";
+      if (timedOut || (CONFIG.apiMode || "jsonp") !== "jsonp") throw error;
+      return jsonp(url);
+    });
+  }
+
+  // 讀相簿資料：
+  // 1. 先讀 Cloudflare 暫存（cacheApiBaseUrl），通常 0.1–0.3 秒有回覆。
+  // 2. 暫存 2.5 秒內未回覆（例如第一次開某相簿，Cloudflare 要先問 Apps Script），
+  //    或暫存失敗，就同時直接讀 Apps Script；邊個先交到有效資料就用邊個。
+  // 3. 兩邊都冇有效資料，先回報錯誤（優先用 Apps Script 回覆的錯誤訊息）。
+  function getJson(action, extra) {
+    const cacheBase = String(CONFIG.cacheApiBaseUrl || "").trim();
+    if (!cacheBase) return getDirectJson(action, extra);
+
+    return new Promise(function (resolve, reject) {
+      const outcome = { cache: null, direct: null };
+      let settled = false;
+      let directStarted = false;
+
+      const hedgeTimer = window.setTimeout(startDirect, Number(CONFIG.cacheHedgeMs) || CACHE_HEDGE_MS);
+
+      function succeed(data) {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(hedgeTimer);
+        resolve(data);
+      }
+
+      function record(source, result) {
+        outcome[source] = result;
+        if (settled) return;
+
+        if (source === "cache" && !directStarted) {
+          startDirect();
+          return;
+        }
+
+        if (!outcome.cache || !outcome.direct) return;
+
+        settled = true;
+        const answered = outcome.direct.data || outcome.cache.data;
+        if (answered) resolve(answered);
+        else reject(outcome.direct.error || outcome.cache.error || new Error("未能讀取相簿資料"));
+      }
+
+      function watch(source, promise) {
+        promise.then(function (data) {
+          if (data && data.ok) succeed(data);
+          else record(source, { data: data || null, error: null });
+        }, function (error) {
+          record(source, { data: null, error: error });
+        });
+      }
+
+      function startDirect() {
+        if (directStarted || settled) return;
+        directStarted = true;
+        window.clearTimeout(hedgeTimer);
+        watch("direct", getDirectJson(action, extra));
+      }
+
+      watch("cache", fetchJson(buildApiUrl(action, extra, cacheBase)));
+    });
+  }
+
+  // 舊 JSONP 讀法：只作最後後備（fetch 讀唔到 Apps Script 時）。
   function jsonp(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       const callback = "jsonp_cb_" + Date.now() + "_" + Math.random().toString(36).slice(2);
@@ -311,7 +395,7 @@
       const timer = window.setTimeout(function () {
         cleanup();
         reject(new Error("Apps Script JSONP 載入逾時"));
-      }, timeoutMs || 20000);
+      }, timeoutMs || API_TIMEOUT_MS);
 
       function cleanup() {
         window.clearTimeout(timer);
@@ -449,7 +533,7 @@
       // 「顯示 X 個相簿」狀態列已移除；活動回顧以相簿 grid 及 meta-line 顯示資料。
       if (els.albumGrid) {
         els.albumGrid.innerHTML = visible.length
-          ? visible.map(renderAlbumCard).join("")
+          ? `<ul class="album-list" role="list">${visible.map(renderAlbumCard).join("")}</ul>`
           : renderEmptyState("未找到相簿", "請嘗試其他搜尋字眼，或稍後再來看看。");
       }
     }
@@ -468,11 +552,20 @@
     return `
       ${renderFeaturedCard(lead)}
       ${others.length ? `
-        <div class="focus-grid" aria-label="更多焦點活動">
+        <ul class="focus-grid" role="list" aria-label="更多焦點活動">
           ${others.map(renderFocusMiniCard).join("")}
-        </div>
+        </ul>
       ` : ""}
     `;
+  }
+
+  // 每張卡只有一條連結（用 CSS 蓋住成張卡）：鍵盤及讀屏用戶不用重複經過兩條去同一相簿的連結。
+  function renderCardLink(album, href, className) {
+    return `<a class="${className} card-link" href="${escapeAttr(href)}" aria-label="${escapeAttr("查看相簿：" + album.title)}">查看相簿</a>`;
+  }
+
+  function coverAlt(album) {
+    return album && album.title ? `《${album.title}》封面相片` : "活動相簿封面相片";
   }
 
   function renderFeaturedCard(album) {
@@ -488,12 +581,12 @@
             <span>${escapeHtml(album.dateText)}</span>
             <span>${Number(album.photoCount || 0)} 張相片</span>
           </div>
-          <a class="feature-action" href="${escapeAttr(href)}">查看相簿</a>
+          ${renderCardLink(album, href, "feature-action")}
         </div>
 
-        <a class="featured-media" href="${escapeAttr(href)}" aria-label="查看 ${escapeAttr(album.title)}">
-          ${renderCoverImage(album.coverUrl, album.title)}
-        </a>
+        <div class="featured-media">
+          ${renderCoverImage(album.coverUrl, coverAlt(album), "feature", "high")}
+        </div>
       </article>
     `;
   }
@@ -502,10 +595,10 @@
     const href = makeAlbumHref(album);
 
     return `
-      <article class="focus-card">
-        <a class="focus-cover" href="${escapeAttr(href)}" aria-label="查看 ${escapeAttr(album.title)}">
-          ${renderCoverImage(album.coverUrl, album.title)}
-        </a>
+      <li class="focus-card">
+        <div class="focus-cover">
+          ${renderCoverImage(album.coverUrl, coverAlt(album), "card", "lazy")}
+        </div>
         <div class="focus-body">
           <span class="focus-label">${escapeHtml(album.category)}</span>
           <h3>${escapeHtml(album.title)}</h3>
@@ -514,21 +607,21 @@
             <span>${escapeHtml(album.dateText)}</span>
             <span>${Number(album.photoCount || 0)} 張相片</span>
           </div>
-          <a class="focus-action" href="${escapeAttr(href)}">查看相簿</a>
+          ${renderCardLink(album, href, "focus-action")}
         </div>
-      </article>
+      </li>
     `;
   }
 
-  function renderAlbumCard(album) {
+  function renderAlbumCard(album, index) {
     const href = makeAlbumHref(album);
 
     return `
-      <article class="album-card">
-        <a class="album-cover" href="${escapeAttr(href)}" aria-label="查看 ${escapeAttr(album.title)}">
-          ${renderCoverImage(album.coverUrl, album.title)}
+      <li class="album-card">
+        <div class="album-cover">
+          ${renderCoverImage(album.coverUrl, coverAlt(album), "card", index < 3 ? "eager" : "lazy")}
           <span class="album-label">${escapeHtml(album.category)}</span>
-        </a>
+        </div>
 
         <div class="album-body">
           <h3 class="album-title">${escapeHtml(album.title)}</h3>
@@ -537,9 +630,9 @@
             <span>${escapeHtml(album.dateText)}</span>
             <span>${Number(album.photoCount || 0)} 張相片</span>
           </div>
-          <a class="album-action" href="${escapeAttr(href)}">查看相簿</a>
+          ${renderCardLink(album, href, "album-action")}
         </div>
-      </article>
+      </li>
     `;
   }
 
@@ -554,7 +647,7 @@
 
     els.albumMasthead.innerHTML = `
       <div class="masthead-cover">
-        ${renderCoverImage(album.coverUrl, album.title)}
+        ${renderCoverImage(album.coverUrl, coverAlt(album), "masthead", "high")}
       </div>
       <div class="masthead-content">
         <span class="masthead-label">${escapeHtml(album.category || "活動相簿")}</span>
@@ -576,33 +669,109 @@
       : "此相簿暫時未有可顯示相片");
 
     els.photoGrid.innerHTML = state.photos.length
-      ? state.photos.map(renderPhotoTile).join("")
+      ? `<ul class="photo-list" role="list">${state.photos.map(renderPhotoTile).join("")}</ul>`
       : renderEmptyState("暫時未有相片", "相片整理中，歡迎稍後再來看看。");
   }
 
-  function renderPhotoTile(photo) {
+  function renderPhotoTile(photo, index, list) {
     const imageUrl = photo.thumbnailUrl || photo.imageUrl || "";
-    const viewUrl = photo.viewUrl || photo.url || imageUrl || "#";
+    const rawViewUrl = photo.viewUrl || photo.url || imageUrl || "";
+    // 只接受 https 連結，避免資料出錯時產生其他協定（例如 javascript:）的連結。
+    const viewUrl = /^https:\/\//i.test(rawViewUrl) ? rawViewUrl : "#";
+    const position = Number.isInteger(index) ? index + 1 : 0;
+    const total = Array.isArray(list) ? list.length : 0;
+    const albumTitle = state.currentAlbum && state.currentAlbum.title ? state.currentAlbum.title : "活動相簿";
+    const alt = position && total
+      ? `${albumTitle}：第 ${position} 張相片，共 ${total} 張（在新分頁開啟原圖）`
+      : "相簿相片（在新分頁開啟原圖）";
 
+    // 首 6 張通常在第一個畫面附近，直接載入；其餘捲到附近先載入。
     return `
-      <a class="photo-tile" href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener" aria-label="開啟 Google Drive 原圖">
-        <img src="${escapeAttr(imageUrl)}" alt="相簿相片" loading="lazy" onerror="this.style.opacity='0';" />
-      </a>
+      <li class="photo-item">
+        <a class="photo-tile" href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener noreferrer">
+          ${renderImage(imageUrl, alt, "photo", "tile", position && position <= 6 ? "eager" : "lazy")}
+        </a>
+      </li>
     `;
   }
 
-  function renderCoverImage(url, title) {
-    if (!url) return renderCoverFallback();
+  // 由 Apps Script 提供的 Drive 縮圖網址取出檔案 ID；其他網址回傳空字串（原樣使用）。
+  function getDriveFileId(url) {
+    const match = String(url || "").match(/^https:\/\/drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([A-Za-z0-9_-]{10,})(?:[&#]|$)/);
+    return match ? match[1] : "";
+  }
 
-    return `
-      <img src="${escapeAttr(url)}" alt="${escapeAttr(title || "活動相簿封面")}" loading="lazy" onerror="this.remove();" />
-    `;
+  function googleImageUrl(fileId, width) {
+    return IMAGE_HOST + encodeURIComponent(fileId) + "=w" + width + "-rw";
+  }
+
+  // 產生 <img>：
+  // - Drive 相片改用 Google 較細的 WebP 縮圖，並用 srcset／sizes 讓瀏覽器按螢幕揀合適闊度。
+  // - 縮圖讀唔到，handleImageError 會退回 Apps Script 原本提供的網址（data-fallback-src）。
+  // - priority："high"＝首屏最大那張（每頁只一張）；"eager"＝首屏附近；其餘 lazy。
+  function renderImage(url, alt, kind, setName, priority) {
+    const set = IMAGE_SETS[setName] || IMAGE_SETS.card;
+    const fileId = CONFIG.responsiveImages === false ? "" : getDriveFileId(url);
+    const attrs = [
+      `alt="${escapeAttr(alt)}"`,
+      `data-gallery-img="${escapeAttr(kind)}"`,
+      'decoding="async"',
+      'referrerpolicy="no-referrer"'
+    ];
+
+    if (priority === "high") attrs.push('fetchpriority="high"');
+    else if (priority !== "eager") attrs.push('loading="lazy"');
+
+    if (fileId) {
+      const srcset = set.widths.map(function (width) {
+        return googleImageUrl(fileId, width) + " " + width + "w";
+      }).join(", ");
+
+      attrs.push(
+        `srcset="${escapeAttr(srcset)}"`,
+        `sizes="${escapeAttr(set.sizes)}"`,
+        `src="${escapeAttr(googleImageUrl(fileId, set.widths[1]))}"`,
+        `data-fallback-src="${escapeAttr(url)}"`
+      );
+    } else {
+      attrs.push(`src="${escapeAttr(url)}"`);
+    }
+
+    return `<img ${attrs.join(" ")} />`;
+  }
+
+  function renderCoverImage(url, alt, setName, priority) {
+    if (!url) return renderCoverFallback();
+    return renderImage(url, alt || "活動相簿封面相片", "cover", setName, priority);
   }
 
   function renderCoverFallback() {
     return `
       <span class="cover-art" aria-hidden="true"></span>
     `;
+  }
+
+  // 圖片讀取失敗（取代舊的 inline onerror）：
+  // 先由 Google 縮圖退回原網址；仍然失敗，封面顯示「相片整理中」，相片牆留空白相紙。
+  function handleImageError(event) {
+    const img = event.target;
+    if (!img || img.tagName !== "IMG" || !img.hasAttribute("data-gallery-img")) return;
+
+    const fallbackSrc = img.getAttribute("data-fallback-src");
+    if (fallbackSrc) {
+      img.removeAttribute("data-fallback-src");
+      img.removeAttribute("srcset");
+      img.removeAttribute("sizes");
+      img.src = fallbackSrc;
+      return;
+    }
+
+    if (img.getAttribute("data-gallery-img") === "cover") {
+      img.insertAdjacentHTML("afterend", renderCoverFallback());
+      img.remove();
+    } else {
+      img.classList.add("is-broken");
+    }
   }
 
   function renderLoadingState(title, detail) {
@@ -740,6 +909,8 @@
   window.GalleryAppTest = {
     excerpt,
     formatDisplayDate,
+    getDriveFileId,
+    renderImage,
     normalizeAlbum,
     normalizeCategory,
     parseDateValue,
