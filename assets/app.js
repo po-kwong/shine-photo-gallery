@@ -270,15 +270,32 @@
     }
   }
 
-  function buildApiUrl(action, extra) {
+  function buildApiUrl(action, extra, baseOverride) {
     const params = new URLSearchParams(Object.assign({ action: action }, extra || {}));
-    const baseUrl = CONFIG.apiBaseUrl || "./api";
+    const baseUrl = baseOverride || CONFIG.apiBaseUrl || "./api";
     return baseUrl + (baseUrl.includes("?") ? "&" : "?") + params.toString();
   }
 
+  // 2026-12：先讀 Cloudflare 暫存（cacheApiBaseUrl），快好多；
+  // 讀唔到（逾時、錯誤、回傳 ok:false）就自動退返直接讀原 Apps Script（apiBaseUrl）。
   function getJson(action, extra) {
+    const mode = CONFIG.apiMode || "jsonp";
+    const cacheBase = String(CONFIG.cacheApiBaseUrl || "").trim();
+
+    if (mode === "jsonp" && cacheBase) {
+      const cacheTimeout = Number(CONFIG.cacheTimeoutMs) || 6000;
+      return jsonp(buildApiUrl(action, extra, cacheBase), cacheTimeout)
+        .then(function (data) {
+          if (data && data.ok) return data;
+          throw new Error("cache returned no data");
+        })
+        .catch(function () {
+          return jsonp(buildApiUrl(action, extra));
+        });
+    }
+
     const url = buildApiUrl(action, extra);
-    if ((CONFIG.apiMode || "jsonp") === "jsonp") return jsonp(url);
+    if (mode === "jsonp") return jsonp(url);
 
     return fetch(url).then(function (response) {
       if (!response.ok) throw new Error("API request failed: " + response.status);
@@ -286,7 +303,7 @@
     });
   }
 
-  function jsonp(url) {
+  function jsonp(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       const callback = "jsonp_cb_" + Date.now() + "_" + Math.random().toString(36).slice(2);
       const script = document.createElement("script");
@@ -294,7 +311,7 @@
       const timer = window.setTimeout(function () {
         cleanup();
         reject(new Error("Apps Script JSONP 載入逾時"));
-      }, 20000);
+      }, timeoutMs || 20000);
 
       function cleanup() {
         window.clearTimeout(timer);
