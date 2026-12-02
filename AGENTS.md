@@ -1,11 +1,14 @@
 # AGENTS.md
 
-## 2026-12-02 剪紙風版面及 Cloudflare 相簿暫存
+## 2026-12-02 剪紙風版面、Cloudflare 相簿暫存及 Modern Web Guidance 檢查
 
-- 前台改為網尚店「全站剪紙風」：深藍置頂＋純 CSS 剪紙拼貼（相機、即影即有相）、紙牌分類、膠紙貼紙卡片、即影即有相片牆、深色頁尾。只改 `index.html`、`assets/styles.css`，新增 `assets/shop-logo-transparent.png`。舊「奶白／紫黃圓角」描述以此為準。
-- 相簿資料先讀 Cloudflare 暫存 `config.js` → `cacheApiBaseUrl`（`https://shine-online-shop.pages.dev/api/albums`，程式在網店 repo `cloudflare/lib/gallery-store.js`）；逾時 6 秒、錯誤或 `ok:false` 時 `assets/app.js` 自動改讀原 Apps Script `apiBaseUrl`。
-- Sheet `Albums`、Drive 相片、Apps Script 及網址參數（`category`／`album`／`from`）不變。改 Sheet 後約 1 分鐘反映。
-- 停用暫存：`cacheApiBaseUrl` 改為 `""`。
+- 前台為網尚店「全站剪紙風」：深藍置頂＋純 CSS 剪紙拼貼（相機、即影即有相）、紙牌分類、膠紙貼紙卡片、即影即有相片牆、深色頁尾。舊「奶白／紫黃圓角」描述以此為準。
+- **讀資料**：`assets/app.js` 一律用 `fetch`（不帶 cookie）。先讀 Cloudflare 暫存（`config.js` → `cacheApiBaseUrl`，程式在網店 repo `cloudflare/lib/gallery-store.js`）；2.5 秒內未回覆或失敗，就同時直接讀 Apps Script（`apiBaseUrl`），先有有效資料的一邊勝出；兩條 fetch 都失敗才用舊 JSONP。不要改回「JSONP 優先」：瀏覽器登入多個 Google 帳戶時，帶 cookie 的請求會被 Apps Script 轉去 `/u/N/` 而失敗。
+- **相片**：一律經 `renderImage()` 產生 `<img>`。Drive 相片改用 `lh3.googleusercontent.com/d/<id>=w<闊度>-rw`（WebP 縮圖）＋`srcset`／`sizes`，讀唔到自動退回 Apps Script 原網址。每頁只有首屏最大一張用 `fetchpriority="high"`；首屏附近的圖不用 lazy，其餘 `loading="lazy"`。不要加 inline `onerror`／`onclick`。
+- **無障礙**：每張相簿卡只有一條連結（`.card-link`，用 `::before` 蓋住成張卡；連結本身不可加 `transform`）；相簿及相片清單用 `<ul role="list">`；搜尋區用 `<search>`；字體大小用 `rem`，版面尺寸用 `px`。
+- Sheet `Albums`、Drive 相片、Apps Script 及網址參數（`category`／`album`／`from`）不變。改 Sheet 或加相後，開一次網站，等幾秒再重新整理就見到（Cloudflare 每個節點最多每 60 秒向 Apps Script 核對一次）。
+- 停用暫存：`cacheApiBaseUrl` 改為 `""`；停用縮圖：`responsiveImages: false`。
+- **改前台之前先查 Modern Web Guidance**（Chrome 團隊的網頁最佳做法指引）：`npx -y modern-web-guidance@latest search "<要做的事>"`，再 `retrieve "<guide id>"` 逐條對照；改完跑 `npx -y modern-web-guidance@latest legacy-scan .`。legacy-scan 只覆蓋約兩成指引，其餘要靠 search／retrieve。This project's Baseline target is Baseline Widely available；較新的功能（speculation rules、`<meta name="text-scale">`、`fetchpriority`）只可作漸進增強。
 
 ## 2026-09-26 公司託管與網店風格
 
@@ -32,7 +35,7 @@
 ```text
 GitHub Pages
   index.html / config.js / assets/styles.css / assets/app.js
-        ↓ JSONP
+        ↓ fetch（先讀 Cloudflare 暫存 /api/albums；未有回覆或失敗時直接讀 Apps Script）
 Google Apps Script Web App
         ↓
 Google Sheet：尚計劃活動相簿資料庫 / Albums
@@ -58,7 +61,7 @@ Google Drive：每個活動相簿對應一個資料夾
 | `index.html` | GitHub Pages 前台 HTML 結構及靜態資源載入 |
 | `config.js` | 網站設定、學校名稱、分類、Apps Script API URL |
 | `assets/styles.css` | 前台視覺設計、版面、responsive 樣式 |
-| `assets/app.js` | JSONP 讀取、相簿顯示邏輯、分類篩選、搜尋、排序 |
+| `assets/app.js` | 讀取相簿資料（fetch，JSONP 只作最後後備）、相簿顯示邏輯、分類篩選、搜尋、排序 |
 | `apps-script/Code.gs` | Apps Script 後台 read-only API 程式碼 |
 | `README.md` | 專案簡介 |
 | `docs/architecture.md` | 系統架構說明 |
@@ -106,7 +109,7 @@ Google Drive：每個活動相簿對應一個資料夾
 - `分類`：只填 `焦點活動` 或 `活動回顧`，並必須與 `config.js` 的 `categories` 配合。
 - `活動日期`：建議用 `YYYY-MM-DD`。
 - `相簿簡介`：首頁卡片簡介。
-- `封面圖片ID`：可留空，留空時使用該 Drive folder 第一張圖。
+- `封面圖片ID`：可留空，留空時使用該 Drive folder 最近修改的一張圖（Apps Script 按修改時間由新到舊排序），所以加相後封面可能改變；想固定封面就要填。
 - `公開顯示`：checkbox，TRUE 才顯示。
 - `精選活動`：舊欄位，前台不再使用；如仍存在於 Sheet，只作相容資料。
 - `內部備註`：只供管理，不應在前台顯示。

@@ -3,13 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- 跟隨手機系統的「字體大小」設定（支援的瀏覽器先生效；字體大小已全部用 rem） -->
+  <meta name="text-scale" content="scale" />
   <meta name="description" content="尚片集，展示學生活動、工作體驗及校園服務相片。" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>尚片集</title>
 
   <meta name="theme-color" content="#244a75" />
+  <link rel="icon" type="image/png" href="./assets/school-logo-160.png" />
+
+  <!-- 提早連線：相簿資料（Cloudflare 暫存）及相片縮圖（Google 圖片伺服器） -->
+  <link rel="preconnect" href="https://shine-online-shop.pages.dev" crossorigin />
+  <link rel="preconnect" href="https://lh3.googleusercontent.com" />
+
   <link rel="stylesheet" href="./assets/styles.css" />
-  <script src="./config.js"></script>
+  <script defer src="./config.js"></script>
   <script defer src="./assets/app.js"></script>
+
+  <!-- 滑鼠停在相簿卡片（或手指按下）時預先載入相簿頁，開相簿更快。不支援的瀏覽器會自動忽略。 -->
+  <script type="speculationrules">
+    {
+      "prerender": [
+        { "where": { "selector_matches": "a.card-link" }, "eagerness": "moderate" }
+      ]
+    }
+  </script>
 </head>
 
 <body>
@@ -17,19 +35,24 @@
   <div class="site-shell">
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href="./?category=焦點活動" aria-label="返回焦點活動">
+        <a class="brand" href="./?category=焦點活動">
           <span class="brand-mark" id="brandMark" aria-hidden="true"></span>
           <span class="brand-text">
             <span class="brand-title" id="schoolZh">香海正覺蓮社佛教普光學校</span>
             <span class="brand-subtitle" id="schoolEn">HHCKLA Buddhist Po Kwong School</span>
           </span>
+          <span class="visually-hidden">（尚片集首頁）</span>
         </a>
         <a class="shop-return" href="https://po-kwong.github.io/shine-online-shop-site/">返回網尚店 <span aria-hidden="true">↗</span></a>
       </div>
     </header>
 
     <main id="main" tabindex="-1">
-      <section class="shine-hero" id="homeHero" aria-labelledby="galleryTitle">
+      <noscript>
+        <p class="noscript-note">此網站需要啟用 JavaScript 才可以顯示相簿。</p>
+      </noscript>
+
+      <section class="shine-hero" id="homeHero">
         <div class="shine-hero-inner">
           <div class="shine-hero-copy">
             <p class="hero-kicker">光影足跡 · SHINE'S PHOTO GALLERY</p>
@@ -71,7 +94,7 @@
 
       <section class="home-view" id="homeView">
         <div class="content" id="galleryArea">
-          <div class="category-tabs-wrap" aria-label="相簿分類切換">
+          <div class="category-tabs-wrap">
             <nav class="site-nav" id="siteNav" aria-label="相簿分類">
               <a class="nav-link is-active" href="./?category=焦點活動" data-category="焦點活動">焦點活動</a>
               <a class="nav-link" href="./?category=活動回顧" data-category="活動回顧">活動回顧</a>
@@ -79,11 +102,11 @@
           </div>
 
           <!-- 只在「活動回顧」顯示；「焦點活動」不顯示搜尋及排序 -->
-          <section class="gallery-controls" id="galleryControls" aria-label="活動回顧搜尋及排序" hidden>
+          <search class="gallery-controls" id="galleryControls" aria-labelledby="controlsTitle" hidden>
             <div class="controls-inner">
               <div class="controls-title">
                 <p class="section-kicker">Archive Tools</p>
-                <h2>活動回顧搜尋</h2>
+                <h2 id="controlsTitle">活動回顧搜尋</h2>
               </div>
 
               <div class="tool-group">
@@ -104,9 +127,9 @@
 
               <p class="meta-line" id="metaLine">正在載入相簿資料...</p>
             </div>
-          </section>
+          </search>
 
-          <section class="section-block feature-section" aria-labelledby="featuredTitle">
+          <section class="section-block feature-section">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Focus Stories</p>
@@ -120,7 +143,7 @@
             <div class="featured-area" id="featuredArea"></div>
           </section>
 
-          <section class="section-block more-section" aria-labelledby="moreTitle" hidden>
+          <section class="section-block more-section" hidden>
             <div class="section-head">
               <div>
                 <p class="section-kicker">Activity Archive</p>
@@ -131,7 +154,7 @@
               </p>
             </div>
 
-            <div class="album-grid" id="albumGrid"></div>
+            <div class="album-area" id="albumGrid"></div>
           </section>
         </div>
       </section>
@@ -148,7 +171,7 @@
             <strong>相片載入中</strong>
             <span>正在整理相片牆，請稍候...</span>
           </div>
-          <div class="photo-wall" id="photoGrid"></div>
+          <div class="photo-area" id="photoGrid"></div>
         </div>
       </section>
     </main>
@@ -156,13 +179,13 @@
     <footer class="site-footer">
       <div class="footer-inner">
         <div class="footer-id">
-          <img class="footer-shop-logo" src="./assets/shop-logo-transparent.png" alt="" width="57" height="57" />
+          <img class="footer-shop-logo" src="./assets/shop-logo-transparent.png" alt="" width="57" height="59" loading="lazy" decoding="async" />
           <div>
             <p class="footer-brand" id="footerSchool">香海正覺蓮社佛教普光學校</p>
             <p id="footerText">HHCKLA Buddhist Po Kwong School</p>
           </div>
         </div>
-        <a class="footer-shop-link" href="https://po-kwong.github.io/shine-online-shop-site/">返回網尚店 ↗</a>
+        <a class="footer-shop-link" href="https://po-kwong.github.io/shine-online-shop-site/">返回網尚店 <span aria-hidden="true">↗</span></a>
         <p class="footer-note">每一個片段，都是成長的足跡。</p>
       </div>
     </footer>
