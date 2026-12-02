@@ -109,12 +109,16 @@ Google Drive：每個活動相簿對應一個資料夾
 - `分類`：只填 `焦點活動` 或 `活動回顧`，並必須與 `config.js` 的 `categories` 配合。
 - `活動日期`：建議用 `YYYY-MM-DD`。
 - `相簿簡介`：首頁卡片簡介。
-- `封面圖片ID`：可留空，留空時使用該 Drive folder 最近修改的一張圖（Apps Script 按修改時間由新到舊排序），所以加相後封面可能改變；想固定封面就要填。
+- `封面圖片ID`：可留空，留空時使用該 Drive folder 最早上載的一張圖（2026-12-02 起；之後加相封面不會變）。想指定封面就要填。
 - `公開顯示`：checkbox，TRUE 才顯示。
 - `精選活動`：舊欄位，前台不再使用；如仍存在於 Sheet，只作相容資料。
-- `內部備註`：只供管理，不應在前台顯示。
+- `內部備註`：只供管理。2026-12-02 起 Apps Script 不讀取此欄，公開 API 亦不回傳。
 
 ## Apps Script 規則
+
+- 公開 API 只回傳前台用到的欄位（`toPublicAlbum_()`／`toPublicPhoto_()`）。不可回傳資料夾 ID、內部備註、相片檔名、相片類型及建立／修改時間。
+- 逐個相簿讀 Drive 資料夾；單一資料夾出錯只略過該相簿（回覆會有 `skipped` 數目），全部都讀不到才回 `ok: false`。網站少了相簿時，在 Apps Script 編輯器執行 `checkAlbums()` 看執行記錄。
+- 對外錯誤訊息用固定字句，詳細原因只寫入執行記錄。
 
 - `apps-script/Code.gs` 是參考碼，需要手動貼到 Google Apps Script 專案。
 - Apps Script 更新後必須在現有 Web App deployment 中新增版本並部署。
