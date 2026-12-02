@@ -9,6 +9,11 @@
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>尚片集</title>
 
+  <!-- 開相簿頁（?album=）時，畫面未出現前先標記，CSS 即時收起首頁部分，避免先閃出首頁再跳走。 -->
+  <script>
+    if (new URLSearchParams(location.search).get("album")) document.documentElement.setAttribute("data-view", "album");
+  </script>
+
   <meta name="theme-color" content="#244a75" />
   <link rel="icon" type="image/png" href="./assets/school-logo-160.png" />
 
@@ -163,7 +168,16 @@
         <div class="album-band">
           <div class="content">
             <a class="back-link" id="backBtn" href="./?category=焦點活動">返回相簿列表</a>
-            <article class="album-masthead" id="albumMasthead"></article>
+            <article class="album-masthead" id="albumMasthead">
+              <!-- 載入前的預留位置（大小同真正頁首相若），app.js 會換成相簿封面及資料 -->
+              <div class="masthead-cover"><span class="cover-art is-loading" aria-hidden="true"></span></div>
+              <div class="masthead-content" aria-hidden="true">
+                <span class="masthead-label">活動相簿</span>
+                <div class="skeleton-line skeleton-line--title"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line skeleton-line--short"></div>
+              </div>
+            </article>
           </div>
         </div>
         <div class="content">
