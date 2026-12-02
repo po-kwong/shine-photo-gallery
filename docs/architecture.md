@@ -8,7 +8,7 @@
 使用者瀏覽器
         ↓
 GitHub Pages：index.html / config.js / assets/styles.css / assets/app.js
-        ↓ JSONP request
+        ↓ fetch（先讀 Cloudflare 暫存；未有回覆或失敗時直接讀 Apps Script）
 Apps Script Web App：Code.gs
         ↓
 Google Sheet：Albums 工作頁
@@ -23,7 +23,7 @@ Google Drive：每個相簿對應一個 folderId
 - `index.html`：HTML 結構，載入 `config.js`、`assets/styles.css`、`assets/app.js`。
 - `config.js`：網站設定、焦點 / 回顧分類及 Apps Script API URL。
 - `assets/styles.css`：前台視覺設計、焦點活動、活動回顧、相片牆及 responsive 樣式。
-- `assets/app.js`：JSONP 讀取、分類分流、搜尋、排序、相簿列表及相簿詳情頁顯示邏輯。
+- `assets/app.js`：讀取相簿資料（fetch）、分類分流、搜尋、排序、相簿列表及相簿詳情頁顯示邏輯。
 
 GitHub Pages 是靜態網站，不應放置 secret 或密碼。
 
@@ -38,7 +38,15 @@ Apps Script 以 Web App 方式部署，提供公開 read-only API：
 | `latest` | 讀取最新相片 |
 | `list` | 舊版相容用途 |
 
-因 GitHub Pages 跨域讀取 Apps Script 可能遇到 CORS 問題，因此前台使用 JSONP：
+2026-12 起前台用 `fetch` 讀 JSON（不帶 cookie，Apps Script 及 Cloudflare 的回覆都容許跨網域讀取）：
+
+1. 先讀 Cloudflare 暫存：`https://shine-online-shop.pages.dev/api/albums?action=albums`（或 `action=photos&albumId=…`）。Cloudflare 保存最近一次由 Apps Script 讀到的公開資料，每個節點最多每 60 秒在背景向 Apps Script 核對一次。程式在網店 repo 的 `cloudflare/lib/gallery-store.js`。
+2. 暫存 2.5 秒內未回覆或失敗，就同時直接讀 Apps Script；先有有效資料的一邊勝出。
+3. 兩條 fetch 都失敗，才用下面的舊 JSONP 方式再試一次。
+
+不帶 cookie 的原因：瀏覽器同時登入幾個 Google 帳戶時，帶 cookie 的請求（包括 JSONP）會被 Apps Script 轉去 `/u/N/` 而失敗。
+
+Apps Script 仍然支援 JSONP（`callback` 參數）：
 
 ```text
 ?action=albums&callback=jsonp_cb_xxx
